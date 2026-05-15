@@ -1,0 +1,271 @@
+@page "/"
+@inject HttpClient Http
+@inject IJSRuntime Js
+
+<PageTitle>KR 5 - товары</PageTitle>
+
+<section class="page-head">
+    <div>
+        <p class="eyebrow">Blazor WebAssembly + ASP.NET Core + EF Core</p>
+        <h1>Управление товарами интернет-магазина</h1>
+        <p class="muted">Добавление, редактирование, удаление и хранение товаров в SQLite через API.</p>
+    </div>
+    <button class="theme-toggle" type="button" @onclick="ToggleTheme">@ThemeButtonText</button>
+</section>
+
+<section class="stats-grid">
+    <div class="stat-card">
+        <span>Товаров</span>
+        <strong>@Products.Count</strong>
+    </div>
+    <div class="stat-card">
+        <span>Остаток</span>
+        <strong>@TotalStock</strong>
+    </div>
+    <div class="stat-card">
+        <span>Категорий</span>
+        <strong>@CategoryCount</strong>
+    </div>
+    <div class="stat-card">
+        <span>Сумма склада</span>
+        <strong>@InventoryValue.ToString("N0") ₽</strong>
+    </div>
+</section>
+
+@if (!string.IsNullOrWhiteSpace(ErrorMessage))
+{
+    <div class="alert alert-danger">@ErrorMessage</div>
+}
+
+<div class="workspace-grid">
+    <section class="panel">
+        <div class="panel-head">
+            <div>
+                <h2>Каталог</h2>
+                <p class="muted">@Products.Count товар(ов)</p>
+            </div>
+            <button class="btn btn-outline-secondary" type="button" @onclick="LoadProducts">Обновить</button>
+        </div>
+
+        @if (IsLoading)
+        {
+            <div class="loading-box">Загрузка товаров...</div>
+        }
+        else if (Products.Count == 0)
+        {
+            <div class="empty-box">Товаров пока нет.</div>
+        }
+        else
+        {
+            <div class="table-responsive">
+                <table class="table align-middle">
+                    <thead>
+                    <tr>
+                        <th>Название</th>
+                        <th>Категория</th>
+                        <th class="text-end">Цена</th>
+                        <th class="text-end">Остаток</th>
+                        <th class="text-end">Действия</th>
+                    </tr>
+                    </thead>
+                    <tbody>
+                    @foreach (var product in Products)
+                    {
+                        <tr>
+                            <td>
+                                <strong>@product.Name</strong>
+                                @if (!string.IsNullOrWhiteSpace(product.Description))
+                                {
+                                    <div class="muted small">@product.Description</div>
+                                }
+                            </td>
+                            <td><span class="category-pill">@(string.IsNullOrWhiteSpace(product.Category) ? "Без категории" : product.Category)</span></td>
+                            <td class="text-end price-cell">@((product.Price ?? 0).ToString("N2")) ₽</td>
+                            <td class="text-end stock-cell">@product.Stock</td>
+                            <td class="text-end actions">
+                                <button class="btn btn-sm btn-outline-primary" type="button" @onclick="() => EditProduct(product)">Изменить</button>
+                                <button class="btn btn-sm btn-outline-danger" type="button" @onclick="() => DeleteProduct(product)">Удалить</button>
+                            </td>
+                        </tr>
+                    }
+                    </tbody>
+                </table>
+            </div>
+        }
+    </section>
+
+    <section class="panel form-panel">
+        <div class="panel-head">
+            <div>
+                <h2>@(IsEditing ? "Изменить товар" : "Новый товар")</h2>
+                <p class="muted">Форма сохраняет данные через API.</p>
+            </div>
+        </div>
+
+        <EditForm Model="FormModel" OnValidSubmit="SaveProduct">
+            <DataAnnotationsValidator />
+            <ValidationSummary />
+
+            <label>
+                Название
+                <InputText class="form-control" @bind-Value="FormModel.Name" />
+            </label>
+
+            <label>
+                Категория
+                <InputText class="form-control no-digits" @bind-Value="FormModel.Category" />
+            </label>
+
+            <div class="row g-2">
+                <label class="col-6">
+                    Цена
+                    <InputNumber class="form-control numeric-only" data-numeric="decimal" inputmode="decimal" @bind-Value="FormModel.Price" />
+                </label>
+                <label class="col-6">
+                    Остаток
+                    <InputNumber class="form-control numeric-only" data-numeric="int" inputmode="numeric" @bind-Value="FormModel.Stock" />
+                </label>
+            </div>
+
+            <label>
+                Описание
+                <InputTextArea class="form-control" rows="4" @bind-Value="FormModel.Description" />
+            </label>
+
+            <div class="form-actions">
+                <button class="btn btn-primary" type="submit">@(IsEditing ? "Сохранить" : "Добавить")</button>
+                @if (IsEditing)
+                {
+                    <button class="btn btn-outline-secondary" type="button" @onclick="ResetForm">Отмена</button>
+                }
+            </div>
+        </EditForm>
+    </section>
+</div>
+
+@code {
+    private List<ProductDto> Products { get; set; } = [];
+    private ProductDto FormModel { get; set; } = new();
+    private bool IsLoading { get; set; } = true;
+    private bool IsEditing => FormModel.Id > 0;
+    private int TotalStock => Products.Sum(product => product.Stock ?? 0);
+    private int CategoryCount => Products.Select(product => product.Category).Where(category => !string.IsNullOrWhiteSpace(category)).Distinct(StringComparer.OrdinalIgnoreCase).Count();
+    private decimal InventoryValue => Products.Sum(product => (product.Price ?? 0) * (product.Stock ?? 0));
+    private string? ErrorMessage { get; set; }
+    private bool DarkTheme { get; set; }
+    private string ThemeButtonText => DarkTheme ? "Светлая тема" : "Темная тема";
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadProducts();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        await Js.InvokeVoidAsync("numericGuards.attach");
+
+        if (!firstRender)
+        {
+            return;
+        }
+
+        DarkTheme = await Js.InvokeAsync<bool>("themeStore.load");
+        await ApplyTheme();
+        StateHasChanged();
+    }
+
+    private async Task LoadProducts()
+    {
+        IsLoading = true;
+        ErrorMessage = null;
+
+        try
+        {
+            Products = await Http.GetFromJsonAsync<List<ProductDto>>("api/products") ?? [];
+        }
+        catch (Exception ex)
+        {
+            ErrorMessage = $"Не удалось загрузить товары: {ex.Message}";
+        }
+        finally
+        {
+            IsLoading = false;
+        }
+    }
+
+    private async Task SaveProduct()
+    {
+        ErrorMessage = null;
+
+        var duplicate = Products.FirstOrDefault(product =>
+            product.Id != FormModel.Id &&
+            string.Equals(product.Name.Trim(), FormModel.Name.Trim(), StringComparison.CurrentCultureIgnoreCase));
+
+        if (duplicate is not null)
+        {
+            await Js.InvokeVoidAsync(
+                "alert",
+                $"Товар \"{duplicate.Name}\" уже существует. Новая запись не будет создана: количество {FormModel.Stock} будет прибавлено к уже существующему товару.");
+        }
+
+        var response = IsEditing
+            ? await Http.PutAsJsonAsync("api/products", FormModel)
+            : await Http.PostAsJsonAsync("api/products", FormModel);
+
+        if (!response.IsSuccessStatusCode)
+        {
+            ErrorMessage = $"Сервер вернул ошибку: {(int)response.StatusCode}";
+            return;
+        }
+
+        ResetForm();
+        await LoadProducts();
+    }
+
+    private void EditProduct(ProductDto product)
+    {
+        FormModel = new ProductDto
+        {
+            Id = product.Id,
+            Name = product.Name,
+            Category = product.Category,
+            Price = product.Price,
+            Stock = product.Stock,
+            Description = product.Description
+        };
+    }
+
+    private async Task DeleteProduct(ProductDto product)
+    {
+        var confirmed = await Js.InvokeAsync<bool>("confirm", $"Удалить товар \"{product.Name}\"?");
+        if (!confirmed)
+        {
+            return;
+        }
+
+        var response = await Http.DeleteAsync($"api/products/{product.Id}");
+        if (!response.IsSuccessStatusCode)
+        {
+            ErrorMessage = $"Не удалось удалить товар: {(int)response.StatusCode}";
+            return;
+        }
+
+        await LoadProducts();
+    }
+
+    private void ResetForm()
+    {
+        FormModel = new ProductDto();
+    }
+
+    private async Task ToggleTheme()
+    {
+        DarkTheme = !DarkTheme;
+        await ApplyTheme();
+    }
+
+    private async Task ApplyTheme()
+    {
+        await Js.InvokeVoidAsync("themeStore.apply", DarkTheme);
+    }
+}

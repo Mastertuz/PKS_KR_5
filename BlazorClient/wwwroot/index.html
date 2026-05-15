@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="ru">
+
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>KR 5 Store Manager</title>
+    <base href="/" />
+    <link rel="preload" id="webassembly" />
+    <link rel="stylesheet" href="lib/bootstrap/dist/css/bootstrap.min.css" />
+    <link rel="stylesheet" href="css/app.css" />
+    <link rel="icon" type="image/png" href="favicon.png" />
+    <link href="BlazorClient.styles.css" rel="stylesheet" />
+    <script type="importmap"></script>
+</head>
+
+<body>
+    <div id="app">
+        <svg class="loading-progress">
+            <circle r="40%" cx="50%" cy="50%" />
+            <circle r="40%" cx="50%" cy="50%" />
+        </svg>
+        <div class="loading-progress-text"></div>
+    </div>
+
+    <div id="blazor-error-ui">
+        An unhandled error has occurred.
+        <a href="." class="reload">Reload</a>
+        <span class="dismiss">🗙</span>
+    </div>
+    <script>
+        window.themeStore = {
+            load: function () {
+                return localStorage.getItem("kr5-theme") === "dark";
+            },
+            apply: function (dark) {
+                document.documentElement.setAttribute("data-theme", dark ? "dark" : "light");
+                localStorage.setItem("kr5-theme", dark ? "dark" : "light");
+            }
+        };
+        window.themeStore.apply(window.themeStore.load());
+
+        window.fieldGuards = {
+            attach: function () {
+                if (document.documentElement.dataset.fieldGuardsAttached === "true") {
+                    document.querySelectorAll(".numeric-only").forEach(window.fieldGuards.cleanNumber);
+                    document.querySelectorAll(".no-digits").forEach(window.fieldGuards.cleanText);
+                    return;
+                }
+
+                document.documentElement.dataset.fieldGuardsAttached = "true";
+
+                document.addEventListener("keydown", function (event) {
+                    const input = event.target.closest && event.target.closest(".numeric-only");
+                    if (!input) return;
+
+                    const allowedKeys = [
+                        "Backspace", "Delete", "Tab", "Escape", "Enter",
+                        "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown",
+                        "Home", "End"
+                    ];
+
+                    if (event.ctrlKey || event.metaKey || allowedKeys.includes(event.key)) {
+                        return;
+                    }
+
+                    if (!window.fieldGuards.isNumberAllowed(input, event.key)) {
+                        event.preventDefault();
+                    }
+                }, true);
+
+                document.addEventListener("keydown", function (event) {
+                    const input = event.target.closest && event.target.closest(".no-digits");
+                    if (!input) return;
+
+                    const allowedKeys = [
+                        "Backspace", "Delete", "Tab", "Escape", "Enter",
+                        "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown",
+                        "Home", "End"
+                    ];
+
+                    if (event.ctrlKey || event.metaKey || allowedKeys.includes(event.key)) {
+                        return;
+                    }
+
+                    if (/\d/.test(event.key)) {
+                        event.preventDefault();
+                    }
+                }, true);
+
+                document.addEventListener("beforeinput", function (event) {
+                    const input = event.target.closest && event.target.closest(".numeric-only");
+                    if (!input || !event.data) return;
+
+                    for (const char of event.data) {
+                        if (!window.fieldGuards.isNumberAllowed(input, char)) {
+                            event.preventDefault();
+                            return;
+                        }
+                    }
+                }, true);
+
+                document.addEventListener("beforeinput", function (event) {
+                    const input = event.target.closest && event.target.closest(".no-digits");
+                    if (!input || !event.data) return;
+
+                    if (/\d/.test(event.data)) {
+                        event.preventDefault();
+                    }
+                }, true);
+
+                document.addEventListener("input", function (event) {
+                    const input = event.target.closest && event.target.closest(".numeric-only");
+                    if (!input) return;
+
+                    window.fieldGuards.cleanNumber(input);
+                }, true);
+
+                document.addEventListener("input", function (event) {
+                    const input = event.target.closest && event.target.closest(".no-digits");
+                    if (!input) return;
+
+                    window.fieldGuards.cleanText(input);
+                }, true);
+
+                document.addEventListener("paste", function (event) {
+                    const input = event.target.closest && event.target.closest(".numeric-only");
+                    if (!input) return;
+
+                    const text = event.clipboardData.getData("text");
+                    for (const char of text) {
+                        if (!window.fieldGuards.isNumberAllowed(input, char)) {
+                            event.preventDefault();
+                            return;
+                        }
+                    }
+                }, true);
+
+                document.addEventListener("paste", function (event) {
+                    const input = event.target.closest && event.target.closest(".no-digits");
+                    if (!input) return;
+
+                    if (/\d/.test(event.clipboardData.getData("text"))) {
+                        event.preventDefault();
+                    }
+                }, true);
+
+                document.addEventListener("compositionend", function (event) {
+                    const input = event.target.closest && event.target.closest(".numeric-only");
+                    if (!input) return;
+
+                    window.fieldGuards.cleanNumber(input);
+                }, true);
+
+                document.addEventListener("compositionend", function (event) {
+                    const input = event.target.closest && event.target.closest(".no-digits");
+                    if (!input) return;
+
+                    window.fieldGuards.cleanText(input);
+                }, true);
+
+                document.querySelectorAll(".numeric-only").forEach(window.fieldGuards.cleanNumber);
+                document.querySelectorAll(".no-digits").forEach(window.fieldGuards.cleanText);
+            },
+            isNumberAllowed: function (input, char) {
+                const mode = input.dataset.numeric;
+                const isDigit = /^[0-9]$/.test(char);
+                const isDecimalSeparator = (char === "." || char === ",") && mode === "decimal";
+                const selectedText = input.value.substring(input.selectionStart ?? 0, input.selectionEnd ?? 0);
+                const valueWithoutSelection = input.value.replace(selectedText, "");
+                const alreadyHasSeparator = valueWithoutSelection.includes(".") || valueWithoutSelection.includes(",");
+
+                return isDigit || (isDecimalSeparator && !alreadyHasSeparator);
+            },
+            cleanNumber: function (input) {
+                const mode = input.dataset.numeric;
+                const pattern = mode === "decimal" ? /[^0-9.,]/g : /[^0-9]/g;
+                const cleaned = input.value.replace(pattern, "");
+
+                if (input.value !== cleaned) {
+                    input.value = cleaned;
+                    input.dispatchEvent(new Event("change", { bubbles: true }));
+                }
+            },
+            cleanText: function (input) {
+                const cleaned = input.value.replace(/\d/g, "");
+
+                if (input.value !== cleaned) {
+                    input.value = cleaned;
+                    input.dispatchEvent(new Event("change", { bubbles: true }));
+                }
+            }
+        };
+
+        window.numericGuards = window.fieldGuards;
+    </script>
+    <script src="_framework/blazor.webassembly#[.{fingerprint}].js"></script>
+</body>
+
+</html>
